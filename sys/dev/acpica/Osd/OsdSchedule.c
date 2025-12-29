@@ -33,6 +33,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/bus.h>
+#include <sys/cpuset.h>
 #include <sys/kernel.h>
 #include <sys/kthread.h>
 #include <sys/malloc.h>
@@ -115,6 +116,8 @@ static void
 acpi_taskq_kick(void *arg)
 {
     int boot_tasks_nb;
+    /* XXX Currently assuming BSP is CPU0. */
+    cpuset_t just_bsp = CPUSET_T_INITIALIZER(0x1);
 
     if (bootverbose && (boot_tasks_nb = atomic_load_int(&acpi_boot_tasks_nb),
 			boot_tasks_nb > 0))
@@ -123,7 +126,8 @@ acpi_taskq_kick(void *arg)
     if (acpi_max_threads < 1)
 	acpi_max_threads = 1;
 
-    taskqueue_start_threads(&acpi_taskq, acpi_max_threads, PWAIT, "acpi_task");
+    taskqueue_start_threads_cpuset(&acpi_taskq, acpi_max_threads, PWAIT,
+	&just_bsp, "acpi_task");
 
     atomic_store_int(&acpi_taskq_started, 1);
 }
