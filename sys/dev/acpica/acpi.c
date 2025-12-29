@@ -53,6 +53,7 @@
 #include <sys/sbuf.h>
 #include <sys/sched.h>
 #include <sys/smp.h>
+#include <sys/taskqueue.h>
 #include <sys/timetc.h>
 #include <sys/uuid.h>
 
@@ -61,6 +62,7 @@
 #include <machine/intr_machdep.h>
 #include <machine/pci_cfgreg.h>
 #include <x86/cputypes.h>
+#include <x86/x86_smp.h>
 #include <x86/x86_var.h>
 #endif
 #include <machine/resource.h>
@@ -3661,7 +3663,10 @@ static void
 suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
     register_t rflags)
 {
-    size_t intr_count;
+    struct pcpu		*pc;
+    cpuset_t		other_cpus;
+    struct monitorbuf	*mb;
+    size_t		intr_count;
 
     if (acpi_susp_bounce) {
 	device_printf(sc->acpi_dev,
@@ -3686,6 +3691,17 @@ suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
     intr_enable_src(AcpiGbl_FADT.SciInterrupt);
 
     /*
+     * Put all CPUs (except for this one, the BSP) in their idle loops.  They
+     * will immediately be preempted in sched_do_idle().
+     */
+    other_cpus = all_cpus;
+    CPU_CLR(curcpu, &other_cpus);
+
+    /* TODO Preempt all CPU schedulers to get them to enter their idle loop. */
+    smp_rendezvous_cpus(other_cpus, smp_no_rendezvous_barrier, NULL,
+	smp_no_rendezvous_barrier, NULL);
+
+    /*
      * Suspend-to-idle loop.
      *
      * This is needed, because we might still receive other spurious non-wake
@@ -3705,18 +3721,34 @@ suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
 	 * GPE in the interrupt handler.  Instead, it gets added to the
 	 * acpi_taskq taskqueue.  Since we are interested in what this GPE is
 	 * (since it might we a wake event), we must wait until it has been
-	 * drained so we know if we should break out of the suspend-to-idle
-	 * loop or if we should reenter idle.
+	 * drained so we know if we should break out of the s2idle loop or if
+	 * we should reenter idle.
 	 *
-	 * AML Sleep() calls during event processing use DELAY() (TSC-based
-	 * busy-wait) instead of pause() since callout timers are stopped.
-	 * See AcpiOsSleep().
+	 * XXX This is buggy because we're breaking out to the scheduler, and
+	 * other kernel threads might be scheduled and prevent us from getting
+	 * scheduled again in a timely manner (or, theoretically, at all).
 	 */
-	AcpiOsWaitEventsComplete();
+	extern struct taskqueue *acpi_taskq;
+	taskqueue_quiesce(acpi_taskq);
+
+	/* Check that all APs are still idled, and warn if not. */
+	STAILQ_FOREACH(pc, &cpuhead, pc_allcpu) {
+	    if (pc->pc_cpuid == curcpu)
+		continue;
+	    mb = &pc->pc_monitorbuf;
+	    if (atomic_load_int(&mb->idle_state) != 0x2 /* TODO STATE_SLEEPING */)
+		printf("CPU%d was not sleeping after breaking out of BSP "
+		    "cpu_idle()!\n", pc->pc_cpuid);
+	}
     }
-    device_printf(sc->acpi_dev, "suspend-to-idle interrupted %zu times.\n",
+    device_printf(sc->acpi_dev, "Suspend-to-idle interrupted %zu times.\n",
 	intr_count);
 
+    /* TODO Preempt all schedulers to kick CPUs out of idle. */
+    smp_rendezvous_cpus(other_cpus, smp_no_rendezvous_barrier, NULL,
+	smp_no_rendezvous_barrier, NULL);
+
+    /* Resume interrupts. */
     intr_resume(false);
 
 bounce:
