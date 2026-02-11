@@ -3664,6 +3664,8 @@ set_cpu_idle(void *data)
 {
 }
 
+#include <sys/kdb.h>
+
 static void
 suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
     register_t rflags)
@@ -3706,6 +3708,9 @@ suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
     idle = true;
     smp_rendezvous_cpus(other_cpus, NULL, set_cpu_idle, NULL, &idle);
 
+    extern bool in_s2idle;
+    in_s2idle = true;
+
     /*
      * Suspend-to-idle loop.
      *
@@ -3733,6 +3738,8 @@ suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
 	 * other kernel threads might be scheduled and prevent us from getting
 	 * scheduled again in a timely manner (or, theoretically, at all).
 	 */
+	// AcpiOsWaitEventsComplete();
+
 	extern struct taskqueue *acpi_taskq;
 	taskqueue_quiesce(acpi_taskq);
 
@@ -3750,6 +3757,8 @@ suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
 	intr_count);
 
     printf("Suspend-to-idle interrupted %zu times.\n", intr_count);
+
+    in_s2idle = false;
 
     /* Unidle all other CPUs.  The schedulers will immediately be preempted. */
     idle = false;
