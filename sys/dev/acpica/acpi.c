@@ -737,6 +737,10 @@ acpi_attach(device_t dev)
 			      "acpi");
     sc->acpi_dev_t->si_drv1 = sc;
 
+    /* Initialize power resource subsystem. */
+    if ((error = acpi_powerres_init()))
+	goto out;
+
     /*
      * Setup our sysctl tree.
      *

@@ -475,6 +475,7 @@ EVENTHANDLER_DECLARE(acpi_lid_event, acpi_lid_event_handler_t);
 void		acpi_system_sleep(struct acpi_softc *sc, enum power_stype stype);
 
 /* Device power control. */
+int		acpi_powerres_init(void);
 ACPI_STATUS	acpi_pwr_wake_enable(ACPI_HANDLE consumer, int enable);
 ACPI_STATUS	acpi_pwr_switch_consumer(ACPI_HANDLE consumer, int state);
 acpi_pwr_for_sleep_t	acpi_device_pwr_for_sleep;
