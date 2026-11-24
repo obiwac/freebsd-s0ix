@@ -390,26 +390,13 @@ in6_pcbbind(struct inpcb *inp, struct sockaddr_in6 *sin6, int flags,
 
 static int
 in6_pcbladdr(struct inpcb *inp, struct sockaddr_in6 *sin6,
-    struct in6_addr *plocal_addr6, bool sas_required)
+    struct in6_addr *plocal_addr6, bool scope_ambiguous, bool sas_required)
 {
 	int error = 0;
-	int scope_ambiguous = 0;
 	struct in6_addr in6a;
 
 	NET_EPOCH_ASSERT();
 	INP_WLOCK_ASSERT(inp);
-
-	if (sin6->sin6_port == 0 &&
-	    !SV_CURPROC_FLAG(SV_CONN_PORT0))
-		return (EADDRNOTAVAIL);
-
-	if (sin6->sin6_scope_id == 0 && !V_ip6_use_defzone)
-		scope_ambiguous = 1;
-	if ((error = sa6_embedscope(sin6, V_ip6_use_defzone)) != 0)
-		return(error);
-
-	if ((error = prison_remote_ip6(inp->inp_cred, &sin6->sin6_addr)) != 0)
-		return (error);
 
 	if (sas_required) {
 		error = in6_selectsrc_socket(sin6, inp->in6p_outputopts,
@@ -464,7 +451,7 @@ in6_pcbconnect(struct inpcb *inp, struct sockaddr_in6 *sin6, struct ucred *cred,
 	};
 	struct sockaddr_in6 laddr6 = { .sin6_family = AF_INET6 };
 	int error;
-	bool anonport;
+	bool anonport, scope_ambiguous;
 
 	NET_EPOCH_ASSERT();
 	INP_WLOCK_ASSERT(inp);
@@ -479,15 +466,24 @@ in6_pcbconnect(struct inpcb *inp, struct sockaddr_in6 *sin6, struct ucred *cred,
 	if (IN6_IS_ADDR_UNSPECIFIED(&sin6->sin6_addr))
 		return (ENETUNREACH);
 
+	if (sin6->sin6_port == 0 && !SV_CURPROC_FLAG(SV_CONN_PORT0))
+		return (EADDRNOTAVAIL);
+
+	scope_ambiguous = (sin6->sin6_scope_id == 0 && !V_ip6_use_defzone);
+	if ((error = sa6_embedscope(sin6, V_ip6_use_defzone)) != 0)
+		return (error);
+
+	if ((error = prison_remote_ip6(inp->inp_cred, &sin6->sin6_addr)) != 0)
+		return (error);
+
 	anonport = (inp->inp_lport == 0);
 
 	if (IN6_IS_ADDR_UNSPECIFIED(&inp->in6p_laddr)) {
 		/*
 		 * Call inner routine, to assign local interface address.
-		 * in6_pcbladdr() may automatically fill in sin6_scope_id.
 		 */
 		error = in6_pcbladdr(inp, sin6, &laddr6.sin6_addr,
-		    sas_required);
+		    scope_ambiguous, sas_required);
 		if (__predict_false(error))
 			return (error);
 	} else
