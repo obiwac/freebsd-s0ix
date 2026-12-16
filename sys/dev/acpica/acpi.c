@@ -3663,9 +3663,10 @@ do_sleep(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
 
 #if defined(__amd64__)
 static void
-do_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
+suspend_to_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
     register_t rflags)
 {
+    size_t intr_count;
 
     if (acpi_susp_bounce) {
 	device_printf(sc->acpi_dev,
@@ -3679,7 +3680,7 @@ do_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
      * The CPU will exit idle when interrupted, so we want to minimize the
      * number of interrupts it can receive while idle.  We do this by only
      * allowing SCI (system control interrupt) interrupts, which are used by
-     * the ACPI firmware to send wake GPEs to the OS.
+     * the ACPI firmware to send wake GPEs to OSPM.
      *
      * XXX We might still receive other spurious non-wake GPEs from noisy
      * devices that can't be disabled, so this will need to end up being a
@@ -3689,7 +3690,37 @@ do_idle(struct acpi_softc *sc, enum acpi_sleep_state *slp_state,
      */
     intr_enable_src(AcpiGbl_FADT.SciInterrupt);
 
-    cpu_idle(0);
+    /*
+     * Suspend-to-idle loop.
+     *
+     * This is needed, because we might still receive other spurious non-wake
+     * GPEs (and, thus, SCI interrupts) from devices that can't be disabled.
+     * When breaking out of idle, we check the reason for the wakeup and
+     * immediately idle the CPU again if it was not a proper wake event.
+     */
+    for (intr_count = 0; !power_wakeup_pending(); intr_count++) {
+	/*
+	 * Actually idle the main CPU.  The only thing that will break us out of
+	 * this at this point is an SCI interrupt.
+	 */
+	cpu_idle(0);
+
+	/*
+	 * When we get an SCI from the platform, we don't actually handle the
+	 * GPE in the interrupt handler.  Instead, it gets added to the
+	 * acpi_taskq taskqueue.  Since we are interested in what this GPE is
+	 * (since it might we a wake event), we must wait until it has been
+	 * drained so we know if we should break out of the suspend-to-idle
+	 * loop or if we should reenter idle.
+	 *
+	 * AML Sleep() calls during event processing use DELAY() (TSC-based
+	 * busy-wait) instead of pause() since callout timers are stopped.
+	 * See AcpiOsSleep().
+	 */
+	AcpiOsWaitEventsComplete();
+    }
+    device_printf(sc->acpi_dev, "suspend-to-idle interrupted %zu times.\n",
+	intr_count);
 
     intr_resume(false);
 
@@ -3846,7 +3877,7 @@ acpi_EnterSleepState(struct acpi_softc *sc, enum power_stype stype)
 	break;
     case POWER_STYPE_SUSPEND_TO_IDLE:
 #if defined(__amd64__)
-	do_idle(sc, &slp_state, intr);
+	suspend_to_idle(sc, &slp_state, intr);
 	break;
 #endif
     case POWER_STYPE_AWAKE:
