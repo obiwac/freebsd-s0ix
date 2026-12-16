@@ -3771,6 +3771,12 @@ acpi_EnterSleepState(struct acpi_softc *sc, enum power_stype stype)
 	return_ACPI_STATUS (AE_OK);
     }
 
+    /*
+     * Wakeup events past this point will cause the system to wake when
+     * entering suspend-to-idle.
+     */
+    power_wakeup_arm();
+
     EVENTHANDLER_INVOKE(power_suspend_early, stype);
     stop_all_proc();
     suspend_all_fs();
@@ -4260,7 +4266,8 @@ acpi_system_eventhandler_wakeup(struct acpi_softc *const sc,
 {
     ACPI_FUNCTION_TRACE_U32((char *)(uintptr_t)__func__, stype);
 
-    /* Currently, nothing to do for wakeup. */
+    power_wakeup_event();
+
     return_VOID;
 }
 
@@ -4316,7 +4323,16 @@ acpi_event_power_button_press(struct acpi_softc *sc)
 	shutdown_nice(RB_POWEROFF);
 	return_VALUE (ACPI_INTERRUPT_HANDLED);
     }
-#else
+#endif
+
+    /*
+     * We must do this here because, when in S0ix, we get events through this
+     * callback like in S0. acpi_event_power_button_wake() is only called on a
+     * wake from S3.
+     */
+    power_wakeup_event();
+
+#if defined(__amd64__)
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
 	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
 	&sc->acpi_power_button_stype)))
@@ -4330,6 +4346,8 @@ UINT32
 acpi_event_power_button_wake(struct acpi_softc *sc)
 {
     ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
+
+    power_wakeup_event();
 
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
 	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_wake_eventhandler,
@@ -4345,6 +4363,13 @@ acpi_event_sleep_button_press(struct acpi_softc *sc)
 
     if (acpi_button_resume_replay(sc, "sleep"))
 	return_VALUE (ACPI_INTERRUPT_HANDLED);
+
+    /*
+     * We must do this here because, when in S0ix, we get events through this
+     * callback like in S0. acpi_event_sleep_button_wake() is only called on a
+     * wake from S3.
+     */
+    power_wakeup_event();
 
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
 	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
