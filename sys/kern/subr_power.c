@@ -257,6 +257,30 @@ power_pm_suspend(enum power_transition trans)
 }
 
 /*
+ * Wakeup events.
+ */
+
+static bool	power_wakeup_flag;
+
+void
+power_wakeup_event(void)
+{
+	atomic_store_bool(&power_wakeup_flag, true);
+}
+
+void
+power_wakeup_arm(void)
+{
+	atomic_store_bool(&power_wakeup_flag, false);
+}
+
+bool
+power_wakeup_pending(void)
+{
+	return (atomic_load_bool(&power_wakeup_flag));
+}
+
+/*
  * Power profile.
  */
 

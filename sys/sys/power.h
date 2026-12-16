@@ -111,6 +111,14 @@ extern int	 power_pm_register(u_int _pm_type, power_pm_fn_t _pm_fn,
 extern u_int	 power_pm_get_type(void);
 extern int	 power_pm_suspend(enum power_transition _trans);
 
+/**
+ * System for reporting and getting wakeup events.  Used by suspend-to-idle
+ * loops, where a suspend-to-idle interruption is not necessarily a wake event.
+ */
+extern void	 power_wakeup_event(void);
+extern void	 power_wakeup_arm(void);
+extern bool	 power_wakeup_pending(void);
+
 typedef void (*power_change_fn)(void *, enum power_stype stype);
 EVENTHANDLER_DECLARE(power_resume, power_change_fn);
 EVENTHANDLER_DECLARE(power_resume_check, power_change_fn);
