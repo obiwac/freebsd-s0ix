@@ -307,13 +307,6 @@ lkpi_acpi_dev_get_first_match_dev(const char *hid, const char *uid,
 static void
 linux_register_acpi_event_handlers(void *arg __unused)
 {
-	/*
-	 * XXX johalun: acpi_{sleep,wakeup}_event can't be trusted, use
-	 * power_{suspend_early,resume} 'acpiconf -s 3' or 'zzz' will not
-	 * generate acpi_sleep_event... Lid open or wake on button generates
-	 * acpi_wakeup_event on one of my Dell laptops but not the other
-	 * (but it does power on)... is this a general thing?
-	 */
 	resume_tag = EVENTHANDLER_REGISTER(power_resume,
 	    linux_handle_power_resume_event, NULL, EVENTHANDLER_PRI_FIRST);
 	suspend_tag = EVENTHANDLER_REGISTER(power_suspend_early,

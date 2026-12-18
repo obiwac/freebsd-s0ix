@@ -188,10 +188,6 @@ static int	acpi_wake_prep_walk(struct acpi_softc *sc, enum power_stype stype);
 static int	acpi_wake_sysctl_walk(device_t dev);
 static int	acpi_wake_set_sysctl(SYSCTL_HANDLER_ARGS);
 static int	acpi_supported_sleep_state_sysctl(SYSCTL_HANDLER_ARGS);
-static void	acpi_system_eventhandler_sleep(struct acpi_softc *const sc,
-		    const enum power_stype stype);
-static void	acpi_system_eventhandler_wakeup(struct acpi_softc *const sc,
-		    const enum power_stype stype);
 static enum power_stype	acpi_sstate_to_stype(int sstate);
 static int	acpi_sname_to_sstate(const char *sname);
 static const char	*acpi_sstate_to_sname(int sstate);
@@ -727,15 +723,6 @@ acpi_attach(device_t dev)
     /* Register our shutdown handler. */
     EVENTHANDLER_REGISTER(shutdown_final, acpi_shutdown_final, sc,
 	SHUTDOWN_PRI_LAST + 150);
-
-    /*
-     * Register our acpi event handlers.
-     * XXX should be configurable eg. via userland policy manager.
-     */
-    EVENTHANDLER_REGISTER(acpi_sleep_event, acpi_system_eventhandler_sleep,
-	sc, ACPI_EVENT_PRI_LAST);
-    EVENTHANDLER_REGISTER(acpi_wakeup_event, acpi_system_eventhandler_wakeup,
-	sc, ACPI_EVENT_PRI_LAST);
 
     /* Flag our initial states. */
     sc->acpi_enabled = TRUE;
@@ -4261,15 +4248,8 @@ out:
     return (error);
 }
 
-/*
- * ACPI Event Handlers
- */
-
-/* System Event Handlers (registered by EVENTHANDLER_REGISTER) */
-
-static void
-acpi_system_eventhandler_sleep(struct acpi_softc *const sc,
-    const enum power_stype stype)
+void
+acpi_system_sleep(struct acpi_softc *const sc, const enum power_stype stype)
 {
     int ret;
 
@@ -4287,17 +4267,6 @@ acpi_system_eventhandler_sleep(struct acpi_softc *const sc,
 	device_printf(sc->acpi_dev,
 	    "request to enter state %s failed (err %d)\n",
 	    power_stype_to_name(stype), ret);
-
-    return_VOID;
-}
-
-static void
-acpi_system_eventhandler_wakeup(struct acpi_softc *const sc,
-    const enum power_stype stype)
-{
-    ACPI_FUNCTION_TRACE_U32((char *)(uintptr_t)__func__, stype);
-
-    power_wakeup_event();
 
     return_VOID;
 }
@@ -4329,16 +4298,20 @@ acpi_button_resume_replay(struct acpi_softc *sc, const char *which)
 /*
  * ACPICA Event Handlers (FixedEvent, also called from button notify handler)
  */
-void
-acpi_invoke_sleep_eventhandler(const enum power_stype *const stype)
+static void
+acpi_power_button_sleep_task(void *context)
 {
-    EVENTHANDLER_INVOKE(acpi_sleep_event, *stype);
+    struct acpi_softc *sc = context;
+
+    acpi_system_sleep(sc, sc->acpi_power_button_stype);
 }
 
-void
-acpi_invoke_wake_eventhandler(const enum power_stype *const stype)
+static void
+acpi_sleep_button_sleep_task(void *context)
 {
-    EVENTHANDLER_INVOKE(acpi_wakeup_event, *stype);
+    struct acpi_softc *sc = context;
+
+    acpi_system_sleep(sc, sc->acpi_sleep_button_stype);
 }
 
 UINT32
@@ -4365,8 +4338,7 @@ acpi_event_power_button_press(struct acpi_softc *sc)
 
 #if defined(__amd64__)
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
-	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
-	&sc->acpi_power_button_stype)))
+	acpi_power_button_sleep_task, sc)))
 	return_VALUE (ACPI_INTERRUPT_NOT_HANDLED);
 #endif
 
@@ -4380,10 +4352,6 @@ acpi_event_power_button_wake(struct acpi_softc *sc)
 
     power_wakeup_event();
 
-    if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
-	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_wake_eventhandler,
-	&sc->acpi_power_button_stype)))
-	return_VALUE (ACPI_INTERRUPT_NOT_HANDLED);
     return_VALUE (ACPI_INTERRUPT_HANDLED);
 }
 
@@ -4403,8 +4371,7 @@ acpi_event_sleep_button_press(struct acpi_softc *sc)
     power_wakeup_event();
 
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
-	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
-	&sc->acpi_sleep_button_stype)))
+	acpi_sleep_button_sleep_task, sc)))
 	return_VALUE (ACPI_INTERRUPT_NOT_HANDLED);
     return_VALUE (ACPI_INTERRUPT_HANDLED);
 }
@@ -4414,10 +4381,8 @@ acpi_event_sleep_button_wake(struct acpi_softc *sc)
 {
     ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
 
-    if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
-	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_wake_eventhandler,
-	&sc->acpi_sleep_button_stype)))
-	return_VALUE (ACPI_INTERRUPT_NOT_HANDLED);
+    power_wakeup_event();
+
     return_VALUE (ACPI_INTERRUPT_HANDLED);
 }
 

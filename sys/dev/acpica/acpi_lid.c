@@ -235,9 +235,9 @@ acpi_lid_notify_status_changed(void *arg)
 		sc->lid_status ? "opened" : "closed");
 
     if (sc->lid_status == 0)
-	acpi_invoke_sleep_eventhandler(&acpi_sc->acpi_lid_switch_stype);
+	acpi_system_sleep(acpi_sc, acpi_sc->acpi_lid_switch_stype);
     else
-	acpi_invoke_wake_eventhandler(&acpi_sc->acpi_lid_switch_stype);
+	power_wakeup_event();
 
 out:
     ACPI_SERIAL_END(lid);

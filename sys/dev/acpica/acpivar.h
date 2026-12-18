@@ -462,8 +462,6 @@ UINT32		acpi_event_sleep_button_wake(struct acpi_softc *sc);
 
 typedef void (*acpi_event_handler_t)(void *, enum power_stype);
 
-EVENTHANDLER_DECLARE(acpi_sleep_event, acpi_event_handler_t);
-EVENTHANDLER_DECLARE(acpi_wakeup_event, acpi_event_handler_t);
 EVENTHANDLER_DECLARE(acpi_acad_event, acpi_event_handler_t);
 EVENTHANDLER_DECLARE(acpi_video_event, acpi_event_handler_t);
 EVENTHANDLER_DECLARE(acpi_post_dev_suspend, acpi_event_handler_t);
@@ -474,8 +472,7 @@ typedef void (*acpi_lid_event_handler_t)(void *, int);
 
 EVENTHANDLER_DECLARE(acpi_lid_event, acpi_lid_event_handler_t);
 
-void		acpi_invoke_sleep_eventhandler(const enum power_stype *stype);
-void		acpi_invoke_wake_eventhandler(const enum power_stype *stype);
+void		acpi_system_sleep(struct acpi_softc *sc, enum power_stype stype);
 
 /* Device power control. */
 ACPI_STATUS	acpi_pwr_wake_enable(ACPI_HANDLE consumer, int enable);
