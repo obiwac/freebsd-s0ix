@@ -179,6 +179,7 @@ static ACPI_STATUS acpi_EnterSleepState(struct acpi_softc *sc,
 		    enum power_stype stype);
 static void	acpi_shutdown_final(void *arg, int howto);
 static void	acpi_enable_fixed_events(struct acpi_softc *sc);
+static UINT32	acpi_event_rtc(void *context);
 static void	acpi_resync_clock(struct acpi_softc *sc);
 static int	acpi_wake_sleep_prep(struct acpi_softc *sc, ACPI_HANDLE handle,
 		    enum power_stype stype);
@@ -2803,6 +2804,12 @@ acpi_enable_fixed_events(struct acpi_softc *sc)
 	if (first_time)
 	    device_printf(sc->acpi_dev, "Sleep Button (fixed)\n");
     }
+    if ((AcpiGbl_FADT.Flags & ACPI_FADT_FIXED_RTC) == 0) {
+	AcpiClearEvent(ACPI_EVENT_RTC);
+	AcpiInstallFixedEventHandler(ACPI_EVENT_RTC, acpi_event_rtc, sc);
+	/* Only enable when sleeping so we don't get useless SCIs. */
+	AcpiDisableEvent(ACPI_EVENT_RTC, 0);
+    }
 
     first_time = 0;
 }
@@ -3564,10 +3571,11 @@ acpi_sleep_disable(struct acpi_softc *sc)
 
 enum acpi_sleep_state {
     ACPI_SS_NONE	= 0,
-    ACPI_SS_GPE_SET	= 1 << 0,
-    ACPI_SS_DEV_SUSPEND	= 1 << 1,
-    ACPI_SS_SLP_PREP	= 1 << 2,
-    ACPI_SS_SLEPT	= 1 << 3,
+    ACPI_SS_RTC_ARMED   = 1 << 0,
+    ACPI_SS_GPE_SET	= 1 << 1,
+    ACPI_SS_DEV_SUSPEND	= 1 << 2,
+    ACPI_SS_SLP_PREP	= 1 << 3,
+    ACPI_SS_SLEPT	= 1 << 4,
 };
 
 static void
@@ -3817,6 +3825,13 @@ acpi_EnterSleepState(struct acpi_softc *sc, enum power_stype stype)
     sc->acpi_stype = stype;
     acpi_sstate = acpi_stype_to_sstate(sc, stype);
 
+    /* Enable RTC alarm SCIs, so we can be woken by it. */
+    if ((AcpiGbl_FADT.Flags & ACPI_FADT_FIXED_RTC) == 0) {
+	AcpiClearEvent(ACPI_EVENT_RTC);
+	AcpiEnableEvent(ACPI_EVENT_RTC, 0);
+	slp_state |= ACPI_SS_RTC_ARMED;
+    }
+
     /*
      * Be sure to hold bus topology lock across DEVICE_SUSPEND/RESUME.
      */
@@ -3883,6 +3898,10 @@ backout:
 	acpi_wake_prep_walk(sc, stype);
 	sc->acpi_stype = POWER_STYPE_AWAKE;
 	slp_state &= ~ACPI_SS_GPE_SET;
+    }
+    if ((slp_state & ACPI_SS_RTC_ARMED) != 0) {
+	AcpiDisableEvent(ACPI_EVENT_RTC, 0);
+	slp_state &= ~ACPI_SS_RTC_ARMED;
     }
     if ((slp_state & ACPI_SS_DEV_SUSPEND) != 0) {
 	/*
@@ -4378,6 +4397,16 @@ acpi_event_sleep_button_press(struct acpi_softc *sc)
 
 UINT32
 acpi_event_sleep_button_wake(struct acpi_softc *sc)
+{
+    ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
+
+    power_wakeup_event();
+
+    return_VALUE (ACPI_INTERRUPT_HANDLED);
+}
+
+static UINT32
+acpi_event_rtc(void *context)
 {
     ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
 
