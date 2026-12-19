@@ -670,6 +670,13 @@ acpi_attach(device_t dev)
 	    sc->acpi_supported_stypes[acpi_sstate_to_stype(state)] = true;
 	}
     }
+#if !defined(__amd64__)
+    /*
+     * On non-x86 this is done through shutdown_nice() (see
+     * acpi_event_power_button_press()), which is always supported.
+     */
+    sc->acpi_supported_stypes[POWER_STYPE_POWEROFF] = true;
+#endif
     /*
      * Prevent users from requesting firmware-supported image saving if firmware
      * does not indicate it as supported.
@@ -4304,13 +4311,16 @@ acpi_event_power_button_press(struct acpi_softc *sc)
     if (acpi_button_resume_replay(sc, "power"))
 	return_VALUE (ACPI_INTERRUPT_HANDLED);
 
-#if defined(__amd64__)
+#if !defined(__amd64__)
+    if (sc->acpi_power_button_stype == POWER_STYPE_POWEROFF) {
+	shutdown_nice(RB_POWEROFF);
+	return_VALUE (ACPI_INTERRUPT_HANDLED);
+    }
+#else
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
 	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
 	&sc->acpi_power_button_stype)))
 	return_VALUE (ACPI_INTERRUPT_NOT_HANDLED);
-#else
-    shutdown_nice(RB_POWEROFF);
 #endif
 
     return_VALUE (ACPI_INTERRUPT_HANDLED);
