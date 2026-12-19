@@ -4301,9 +4301,10 @@ acpi_event_power_button_press(struct acpi_softc *sc)
 {
     ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
 
-#if defined(__amd64__)
     if (acpi_button_resume_replay(sc, "power"))
 	return_VALUE (ACPI_INTERRUPT_HANDLED);
+
+#if defined(__amd64__)
     if (ACPI_FAILURE(AcpiOsExecute(OSL_NOTIFY_HANDLER,
 	(ACPI_OSD_EXEC_CALLBACK)acpi_invoke_sleep_eventhandler,
 	&sc->acpi_power_button_stype)))
